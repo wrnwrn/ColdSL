@@ -1066,10 +1066,28 @@ class UMTModel(nn.Module):
 
 
 class MultiOptimizer:
-    def __init__(self, model, lr, weight_decay):
+    def __init__(
+        self,
+        model,
+        lr_head: float = 1e-3,
+        lr_semproj: float = 1e-4,
+        lr_rgcn: float = 1e-3,
+        lr_residual: float = 0.0,
+        weight_decay: float = 0.0,
+    ):
         optimizers = {}
-        for module_name, module in model.named_children():  
-            optimizers[module_name] = MultiOptimizer.__create_optimizer(module, lr, weight_decay)
+        for module_name, module in model.named_children():
+            optimizers[module_name] = MultiOptimizer.__create_optimizer(
+                module,
+                lr_head=lr_head,
+                lr_semproj=lr_semproj,
+                lr_rgcn=lr_rgcn,
+                lr_residual=lr_residual,
+                wd_head=weight_decay,
+                wd_semproj=weight_decay,
+                wd_rgcn=weight_decay,
+                wd_residual=weight_decay,
+            )
         self.optimizers = optimizers
 
     def load_state_dicts(self, dicts):  
@@ -1112,25 +1130,24 @@ class MultiOptimizer:
         module: nn.Module,
         # base
         lr_head: float = 1e-3,
-        lr_semproj: float = 1e-3,
-        lr_rgcn: float = 1e-3,          
-        lr_residual: float = 0.0,       
+        lr_semproj: float = 1e-4,
+        lr_rgcn: float = 1e-3,
+        lr_residual: float = 0.0,
         # weight decay
         wd_head: float = 0.0,
         wd_semproj: float = 0.0,
-        wd_rgcn: float = 0.0, # TODO 1e-4
-        wd_residual: float = 0.0, 
+        wd_rgcn: float = 0.0,
+        wd_residual: float = 0.0,
         betas: Tuple[float, float] = (0.9, 0.999),
         eps: float = 1e-8,
     ):
         """
-        Create AdamW parameter groups with separate learning rates and no Lookahead or RAdam initialization.
+        Create AdamW parameter groups with separate learning rates.
 
-        Default policy, tuned primarily for CV3:
-            - head and biobert_proj: learning rate 1e-3, weight decay 0.
-            - rgcn: learning rate 2e-4, weight decay 1e-4.
-            - residual: learning rate 0 during warm-up, weight decay 1e-3.
-              After warm-up, the residual learning rate can be changed to approximately 2e-4.
+        Default CV3 configuration:
+            - head and rgcn: learning rate 1e-3, weight decay 0.0.
+            - semproj (biobert_proj): learning rate 1e-4, weight decay 0.0.
+            - residual (entity_residual): learning rate 0.0 during warm-up, weight decay 0.0.
 
         Compatible parameter names:
             - gnn.* or *.gnn.*: RGCN parameters.

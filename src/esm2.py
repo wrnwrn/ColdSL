@@ -87,7 +87,8 @@ def _clean_protein_sequence(seq: str) -> str:
     """
     Normalize a protein sequence for ESM-2.
 
-    Lowercase letters are converted to uppercase, and unsupported characters are replaced with "X".
+    Converts lowercase letters to uppercase, retains uppercase residue letters A-Z
+    (including extended codes such as selenocysteine U), and discards non-alphabetic characters.
     """
     seq = seq.strip().upper()
     

@@ -19,3 +19,9 @@ result/
 
 # Jupyter temporary files
 .ipynb_checkpoints/
+
+# Local manuscript, archives, and revision/baseline scratch directories
+文章/
+SL-tars/
+baselines_work/
+revision_experiments/

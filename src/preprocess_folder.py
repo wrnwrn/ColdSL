@@ -85,7 +85,9 @@ def balance_neg_pairs_cv2_3(positive_sl_pairs, negative_sl_pairs, one_genes, ano
             one_gene = str(rng.choice(one_genes, 1, replace=False)[0])
             another_gene = str(rng.choice(another_genes, 1, replace=False)[0])
 
-            
+            if one_gene == another_gene:
+                continue
+
             if ((one_gene, another_gene) in total_pos_set) or ((another_gene, one_gene) in total_pos_set) or ((one_gene, another_gene) in total_neg_set) or ((another_gene, one_gene) in total_neg_set):
                 continue
 

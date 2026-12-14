@@ -36,8 +36,9 @@ def evaluate_performance(label, pred):
     valid_mask = denominator > 0  
     f1_scores[valid_mask] = 2 * (precision[valid_mask] * recall[valid_mask]) / denominator[valid_mask]
     f1 = np.max(f1_scores)
+    f1_at_05 = float(f1_score(label, (np.asarray(pred) >= 0.5).astype(int), zero_division=0))
 
-    performance_dict = {"AUC": auc, "AUPR": aupr, "F1": f1}
+    performance_dict = {"AUC": auc, "AUPR": aupr, "F1": f1, "F1_at_0.5": f1_at_05}
     return performance_dict
 
 
@@ -179,18 +180,21 @@ class MoEStatsTracker:
 
         p_kg = torch.sigmoid(logit_kg.detach())
         p_seq = torch.sigmoid(logit_seq.detach())
-        self.all_p_kg = torch.cat((self.all_p_kg, p_kg), dim=0)
-        self.all_p_seq = torch.cat((self.all_p_seq, p_seq), dim=0)
-        self.all_labels = torch.cat((self.all_labels, labels.detach()), dim=0)
-        self.all_logit_kg = torch.cat((self.all_logit_kg, logit_kg.detach()), dim=0)
-        self.all_logit_seq = torch.cat((self.all_logit_seq, logit_seq.detach()), dim=0)
+        g_p_kg, g_p_seq, g_labels, g_logit_kg, g_logit_seq = self.accelerator.gather_for_metrics(
+            (p_kg, p_seq, labels.detach(), logit_kg.detach(), logit_seq.detach())
+        )
+        self.all_p_kg = torch.cat((self.all_p_kg, g_p_kg), dim=0)
+        self.all_p_seq = torch.cat((self.all_p_seq, g_p_seq), dim=0)
+        self.all_labels = torch.cat((self.all_labels, g_labels), dim=0)
+        self.all_logit_kg = torch.cat((self.all_logit_kg, g_logit_kg), dim=0)
+        self.all_logit_seq = torch.cat((self.all_logit_seq, g_logit_seq), dim=0)
 
         if alpha is not None:
-            alpha = alpha.view(-1).detach()
+            alpha = self.accelerator.gather_for_metrics(alpha.view(-1).detach())
             self.all_alpha = torch.cat((self.all_alpha, alpha), dim=0)
 
         if sample_idx is not None:
-            sample_idx = sample_idx.view(-1).to(self.accelerator.device)
+            sample_idx = self.accelerator.gather_for_metrics(sample_idx.view(-1).to(self.accelerator.device))
             self.all_sample_idx = torch.cat((self.all_sample_idx, sample_idx), dim=0)
 
         if gate_features is not None:
@@ -251,20 +255,20 @@ class MoEStatsTracker:
         if self.all_labels.numel() == 0:
             return results
 
-        labels = self.accelerator.gather(self.all_labels).detach().cpu().numpy()
-        p_kg = self.accelerator.gather(self.all_p_kg).detach().cpu().numpy()
-        p_seq = self.accelerator.gather(self.all_p_seq).detach().cpu().numpy()
+        labels = self.all_labels.detach().cpu().numpy()
+        p_kg = self.all_p_kg.detach().cpu().numpy()
+        p_seq = self.all_p_seq.detach().cpu().numpy()
         alpha = None
         if self.all_alpha.numel() > 0:
-            alpha = self.accelerator.gather(self.all_alpha).detach().cpu().numpy()
+            alpha = self.all_alpha.detach().cpu().numpy()
 
         if self.accelerator.is_main_process:
             results.update(compute_bucket_metrics(labels, p_kg, p_seq, alpha, buckets=self.buckets))
 
         if self.all_logit_kg.numel() > 0 and self.all_logit_seq.numel() > 0 and self.all_sample_idx.numel() > 0:
-            logit_kg = self.accelerator.gather(self.all_logit_kg).detach().cpu().numpy()
-            logit_seq = self.accelerator.gather(self.all_logit_seq).detach().cpu().numpy()
-            sample_idx = self.accelerator.gather(self.all_sample_idx).detach().cpu().numpy().astype(int)
+            logit_kg = self.all_logit_kg.detach().cpu().numpy()
+            logit_seq = self.all_logit_seq.detach().cpu().numpy()
+            sample_idx = self.all_sample_idx.detach().cpu().numpy().astype(int)
             if self.accelerator.is_main_process:
                 max_idx = int(sample_idx.max()) if sample_idx.size > 0 else -1
                 if max_idx >= 0:
@@ -524,21 +528,15 @@ class Trainer(object):
                     self.multi_optimizer.zero_grad(task_type)
 
                     
-                    logit = logit.sigmoid()  
-                    all_predicts = torch.cat((all_predicts, logit), dim=0)
-                    all_labels = torch.cat((all_labels, label), dim=0)
+                    logit = logit.sigmoid()
+                    batch_preds, batch_labels = accelerator.gather_for_metrics((logit.detach(), label.detach()))
+                    all_predicts = torch.cat((all_predicts, batch_preds), dim=0)
+                    all_labels = torch.cat((all_labels, batch_labels), dim=0)
 
-        results = {}  
+        results = {}
 
-        
-        all_predicts_gather = accelerator.gather(all_predicts)  
-        all_labels_gather = accelerator.gather(all_labels)  
-        if accelerator.is_main_process:  
-            # TODO
-            
-            # target_model = self.model.module if hasattr(self.model, 'module') else self.model
-            # print("gnn_gate(sigmoid)=", float(torch.sigmoid(target_model.pretrain_kg_encoder.gnn_gate).detach().cpu()))
-            results = evaluate_performance(all_labels_gather.detach().cpu().numpy(), all_predicts_gather.detach().cpu().numpy())
+        if accelerator.is_main_process:
+            results = evaluate_performance(all_labels.detach().cpu().numpy(), all_predicts.detach().cpu().numpy())
 
         if task_type == "only_kg":
             target_model = self.model.module if hasattr(self.model, "module") else self.model
@@ -805,14 +803,11 @@ class Tester(object):
                 else:
                     logit = logit.sigmoid()  
 
-                all_predicts = torch.cat((all_predicts, logit), dim=0)
-                all_labels = torch.cat((all_labels, label), dim=0)
+                batch_preds, batch_labels = accelerator.gather_for_metrics((logit.detach(), label.detach()))
+                all_predicts = torch.cat((all_predicts, batch_preds), dim=0)
+                all_labels = torch.cat((all_labels, batch_labels), dim=0)
 
-        
-        all_predicts_gather = accelerator.gather(all_predicts)  
-        all_labels_gather = accelerator.gather(all_labels)  
-        
-        results = evaluate_performance(all_labels_gather.detach().cpu().numpy(), all_predicts_gather.detach().cpu().numpy())
+        results = evaluate_performance(all_labels.detach().cpu().numpy(), all_predicts.detach().cpu().numpy())
 
         
         results_loss = losser.get_results()

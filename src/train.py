@@ -22,6 +22,17 @@ from util.my import rank_main_print, rank_print, set_seed, time_elapsed
 from visualization import plot_train_curve
 
 
+def str2bool(v):
+    if isinstance(v, bool):
+        return v
+    val = str(v).strip().lower()
+    if val in ("yes", "true", "t", "y", "1"):
+        return True
+    if val in ("no", "false", "f", "n", "0"):
+        return False
+    raise argparse.ArgumentTypeError(f"Boolean value expected, got {v!r}.")
+
+
 def init_argparse():
     parser = argparse.ArgumentParser(formatter_class=argparse.ArgumentDefaultsHelpFormatter)
 
@@ -51,9 +62,10 @@ def init_argparse():
     parser.add_argument("--train_fold", type=int, default=1, help="one of the folds in 5-fold cross validation")
     parser.add_argument("--epochs", type=int, default=30, help="number of maximum training epochs")
     parser.add_argument("--batch_size", type=int, default=2048, help="batch size of training, validating and testing")
-    parser.add_argument("--split_batches", type=bool, default=True, help="If True, the actual batch size of model is `batch_size`, which must be an integer multiple of GPUs count you used. If False, the actual batch size of model is `batch_size` * `number of GPUs`.")
-    parser.add_argument("--lr", type=float, default=1e-3, help="learning rate")
-    parser.add_argument("--weight_decay", type=float, default=1e-4, help="l2 regularized weight decay factor")
+    parser.add_argument("--split_batches", type=str2bool, default=True, help="If True, the actual batch size of model is `batch_size`, which must be an integer multiple of GPUs count you used. If False, the actual batch size of model is `batch_size` * `number of GPUs`.")
+    parser.add_argument("--lr", type=float, default=1e-3, help="base learning rate for head and RGCN parameter groups")
+    parser.add_argument("--lr_semproj", type=float, default=1e-4, help="learning rate for BioBERT semantic projection layer")
+    parser.add_argument("--weight_decay", type=float, default=0.0, help="AdamW L2 weight decay factor")
     parser.add_argument("--gradient_accumulation", type=int, default=1, help="gradient accumulation quantity")
     parser.add_argument("--patience", type=int, default=999, help="the number of epoch of early stop tolerance")
 
@@ -75,7 +87,7 @@ def init_argparse():
     parser.add_argument("--seq_embedding_path", type=str, default="../data/pan/E_esm2_600.npy", help="path to ESM2 embedding .npy")
     parser.add_argument("--p_rel", type=float, default=0.3, help="relation dropout prob for KG subgraph")
     parser.add_argument("--kg_biobert_fusion_type", type=int, default=3, choices=[0, 1, 2, 3], help="0: only use RGCN output, 1: concat fusion, 2: residual sum, 3: residual gate")
-    parser.add_argument("--kg_node_type_emb_switch", type=bool, default=True, help="only useful when kg_biobert_fusion_type choose 3")
+    parser.add_argument("--kg_node_type_emb_switch", type=str2bool, default=True, help="only useful when kg_biobert_fusion_type choose 3")
     parser.add_argument("--kg_node_type_emb_dim", type=int, default=32)
 
     # SeqEncoder
@@ -341,7 +353,13 @@ def main():
     early_stopping = EarlyStopping(accelerator, patience=args.patience, verbose=True, reverse=False, path="", auto_save_model=False)  
 
     
-    multi_optimizer = MultiOptimizer(model, args.lr, args.weight_decay)
+    multi_optimizer = MultiOptimizer(
+        model,
+        lr_head=args.lr,
+        lr_semproj=args.lr_semproj,
+        lr_rgcn=args.lr,
+        weight_decay=args.weight_decay,
+    )
 
     
     if task_type == "umt" or task_type == "ume":
@@ -465,7 +483,7 @@ def main():
         
         rank_main_print(accelerator, "training...")
         if task_type == "ume":  
-            evaluate_results_train = {"AUC": 0, "AUPR": 0, "F1": 0}
+            evaluate_results_train = {"AUC": 0, "AUPR": 0, "F1": 0, "F1_at_0.5": 0}
         else:
             evaluate_results_train = trainer.train(accelerator, train_dataloader, kg_graph, task_type)
         rank_main_print(accelerator, f"evaluate_results_train: {evaluate_results_train}")

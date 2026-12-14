@@ -1,4 +1,6 @@
 
+import matplotlib
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 
@@ -41,4 +43,4 @@ def plot_train_curve(df_evaluate, save_path):
 
     
     plt.savefig(save_path)
-    plt.cla()
+    plt.close(fig)

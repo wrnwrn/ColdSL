@@ -20,6 +20,17 @@ def _load_config(path: str) -> Dict[str, Any]:
     return {}
 
 
+def _str2bool(v):
+    if isinstance(v, bool):
+        return v
+    val = str(v).strip().lower()
+    if val in ("yes", "true", "t", "y", "1"):
+        return True
+    if val in ("no", "false", "f", "n", "0"):
+        return False
+    raise argparse.ArgumentTypeError(f"Boolean value expected, got {v!r}.")
+
+
 def _build_parser(defaults: Dict[str, Any]) -> argparse.ArgumentParser:
     """
     python check_gate_feasibility.py   --seq_ckpt_path ../result/mlp_ln_pan_cv_3_fold_2_only_seq/checkpoint.pth   --kg_ckpt_path ../result/4_omics_into_onlyKG_with_BioBERT/kg_biobert_pan_cv_3_fold_2_only_kg_kg_experiment_C/checkpoint.pth   --output_path gate_features.npz
@@ -60,7 +71,7 @@ def _build_parser(defaults: Dict[str, Any]) -> argparse.ArgumentParser:
     parser.add_argument("--seq_embedding_path", type=str, default=d.get("seq_embedding_path", "../data/pan/E_esm2_600.npy"))
     parser.add_argument("--p_rel", type=float, default=0.3, help="relation dropout prob for KG subgraph")
     parser.add_argument("--kg_biobert_fusion_type", type=int, default=3, choices=[0, 1, 2, 3], help="0: only use RGCN output, 1: concat fusion, 2: residual sum, 3: residual gate")
-    parser.add_argument("--kg_node_type_emb_switch", type=bool, default=True, help="only useful when kg_biobert_fusion_type choose 3")
+    parser.add_argument("--kg_node_type_emb_switch", type=_str2bool, default=True, help="only useful when kg_biobert_fusion_type choose 3")
     parser.add_argument("--kg_node_type_emb_dim", type=int, default=32)
 
     parser.add_argument("--gene_final_dim", type=int, default=int(d.get("gene_final_dim", 128)))
